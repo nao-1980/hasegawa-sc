@@ -198,6 +198,26 @@ ul.points{margin:0;padding-left:1.2em;display:flex;flex-direction:column;gap:8px
   .report .rp-foot{font-size:8pt;color:#555;margin-top:3mm}
   .report tr{break-inside:avoid}
 }
+/* 質問一覧：全9問をスクロールなしで1画面に */
+.bar-right{display:flex;align-items:center;gap:8px}
+.qbtn{font-family:var(--f-body);font-size:13px;font-weight:700;padding:6px 12px;border-radius:999px;border:1px solid var(--accent);background:var(--sheet);color:var(--accent);cursor:pointer;white-space:nowrap}
+.qopen2{align-self:center}
+.qview{position:fixed;inset:0;z-index:30;background:var(--paper);display:flex;flex-direction:column;
+  padding-top:calc(8px + env(safe-area-inset-top,0px));padding-bottom:calc(8px + env(safe-area-inset-bottom,0px));
+  padding-left:max(12px,env(safe-area-inset-left,0px));padding-right:max(12px,env(safe-area-inset-right,0px))}
+.qv-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:3px solid var(--accent);flex:none}
+.qv-head h2{font-size:17px;flex-direction:row;gap:0}
+.qv-head h2::after{display:none}
+.qv-list{list-style:none;margin:0;padding:0;flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:space-between;font-size:var(--qf,16px);line-height:1.4}
+.qv-list li{display:grid;grid-template-columns:1.6em minmax(0,1fr);gap:0 .5em;padding:.32em 0;border-bottom:1px solid var(--line)}
+.qv-list li:last-child{border-bottom:0}
+.qv-n{font-family:var(--f-display);font-weight:700;width:1.5em;height:1.5em;display:grid;place-items:center;font-size:.85em;background:var(--c)}
+.qv-list li:nth-child(4n+1) .qv-n{--c:var(--pink)}.qv-list li:nth-child(4n+2) .qv-n{--c:var(--yellow)}.qv-list li:nth-child(4n+3) .qv-n{--c:var(--green)}.qv-list li:nth-child(4n) .qv-n{--c:var(--blue)}
+.qv-t{font-size:.72em;color:var(--muted);font-weight:700;display:block;line-height:1.3}
+.qv-q{display:block}
+.qv-u{display:block;font-size:.82em;color:var(--accent);font-weight:700}
+@media (min-width:900px){.qv-list,.qv-head{max-width:960px;width:100%;margin-inline:auto}}
+@media print{.qview{display:none!important}}
 /* 日本語の改行：文節の切れ目でだけ改行し、句読点の前や単語の途中で折り返さない */
 body{line-break:strict;word-break:auto-phrase}
 .phr body{word-break:keep-all;overflow-wrap:anywhere}
@@ -234,6 +254,7 @@ img{max-width:100%}
 
   <section>
     <h2>採点</h2>
+    <button type="button" class="btn ghost qopen2" id="qOpen2">質問だけを1画面で見る</button>
     <div class="sheet" id="sheet"></div>
     <div class="result" id="result" aria-live="polite">
       <div class="r-head">
@@ -294,12 +315,16 @@ img{max-width:100%}
   </div>
 </div>
 
+<div class="qview" id="qview" role="dialog" aria-modal="true" aria-labelledby="qvTitle" hidden>
+  <div class="qv-head"><h2 id="qvTitle">質問一覧</h2><button type="button" class="qbtn" id="qClose">閉じる</button></div>
+  <ol class="qv-list" id="qvList"></ol>
+</div>
 <div id="report" class="report" aria-hidden="true"></div>
 
 <div class="bar" aria-live="polite">
   <div class="bar-in">
     <div class="total"><b id="total">0</b><span>/ 30点</span></div>
-    <div class="status" id="status">未採点</div>
+    <div class="bar-right"><div class="status" id="status">未採点</div><button type="button" class="qbtn" id="qOpen">質問一覧</button></div>
   </div>
   <div class="meter" aria-hidden="true"><i id="fill" style="width:0"></i><em title="20点"></em></div>
 </div>
@@ -498,6 +523,39 @@ function buildReport(){
 }
 window.addEventListener("beforeprint",buildReport);
 document.getElementById("print").onclick=()=>{buildReport();window.print();};
+const QSHORT=[
+ "お歳はおいくつですか？",
+ "今日は何年の何月何日ですか？　何曜日ですか？",
+ "私たちが今いるところはどこですか？",
+ "これから言う3つの言葉を言ってみてください。あとでまた聞きますので、よく覚えておいてください。",
+ "100から7を引くといくつですか？　そこからまた7を引くと？",
+ "これから言う数字を、逆から言ってください。",
+ "先ほど覚えてもらった言葉を、もう一度言ってみてください。",
+ "これから5つの品物を見せます。隠しますので、何があったか言ってください。",
+ "知っている野菜の名前を、できるだけ多く言ってください。"
+];
+const QUSE=[()=>"",()=>"",()=>"5秒待って出なければ「家・病院・施設」から選んでもらう",
+ ()=>words().join("・"),()=>"答え 93 → 86（最初を間違えたら打ち切り）",()=>"6-8-2 → 2-8-6 ／ 3-5-2-9 → 9-2-5-3",
+ ()=>"ヒント："+hints().join("・"),()=>objs().join("・"),()=>"約10秒出なければ終了"];
+const qview=document.getElementById("qview"),qvList=document.getElementById("qvList");
+let qReturn=null;
+function fitQ(){
+  let lo=9,hi=26;
+  for(let k=0;k<12;k++){const mid=(lo+hi)/2;qvList.style.setProperty("--qf",mid+"px");if(qvList.scrollHeight<=qvList.clientHeight+1)lo=mid;else hi=mid;}
+  qvList.style.setProperty("--qf",Math.floor(lo*10)/10+"px");
+}
+function openQ(e){
+  qReturn=e&&e.currentTarget||null;
+  qvList.innerHTML=ITEMS.map((it,i)=>{const u=QUSE[i]();return `<li><span class="qv-n">${i+1}</span><span><span class="qv-t">${it.t}</span><span class="qv-q">${QSHORT[i]}</span>${u?`<span class="qv-u">${esc(u)}</span>`:""}</span></li>`;}).join("");
+  qview.hidden=false;document.body.style.overflow="hidden";
+  phrase(qvList);fitQ();document.getElementById("qClose").focus();
+}
+function closeQ(){qview.hidden=true;document.body.style.overflow="";if(qReturn)qReturn.focus();}
+document.getElementById("qOpen").onclick=openQ;
+document.getElementById("qOpen2").onclick=openQ;
+document.getElementById("qClose").onclick=closeQ;
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!qview.hidden)closeQ();});
+window.addEventListener("resize",()=>{if(!qview.hidden)fitQ();});
 function summary(){
   const d=new Date(); const ds=`${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()}`;
   const total=ITEMS.reduce((a,_,i)=>a+partial(i),0);
